@@ -5,7 +5,7 @@ import { Landmark, TrackingStatus } from "../types/pose";
 import { PushupState, elbowAngleOf, updatePushup } from "../exercises/pushup";
 import { SquatState, updateSquat } from "../exercises/squat";
 import { LungeState, updateLunge } from "../exercises/lunge";
-import { CrunchState, hipAngleOf, updateCrunch } from "../exercises/crunch";
+import { CrunchCounter, hipAngleOf } from "../exercises/crunch";
 
 export type ExerciseMode = "Push-ups" | "Squats" | "Lunges" | "Crunches" | "auto";
 
@@ -102,6 +102,7 @@ export function useExerciseCounter(exerciseMode: ExerciseMode) {
   const [flatAngle, setFlatAngle] = useState<number | null>(null);
   const [worldAngle, setWorldAngle] = useState<number | null>(null);
   const [lowAngle, setLowAngle] = useState<number | null>(null);
+  const [restAngle, setRestAngle] = useState<number | null>(null); // crunches: learned resting hip angle
   const lowRef = useRef<number | null>(null);
   const [eventInfo, setEventInfo] = useState("no events yet");
   const eventCount = useRef(0);
@@ -113,8 +114,8 @@ export function useExerciseCounter(exerciseMode: ExerciseMode) {
   const squatRepsRef = useRef(0);
   const lungeStateRef = useRef<LungeState>("standing");
   const lungeRepsRef = useRef(0);
-  const crunchStateRef = useRef<CrunchState>("down");
-  const crunchRepsRef = useRef(0);
+  // Crunches use an adaptive counter: it learns your resting hip angle, so no fixed thresholds.
+  const crunchCounterRef = useRef(new CrunchCounter());
 
   // Which mode is currently active (may switch from "auto" once locked)
   const activeRef = useRef<ExerciseMode>(exerciseMode);
@@ -147,10 +148,11 @@ export function useExerciseCounter(exerciseMode: ExerciseMode) {
           return { state: r.state, repetitions: r.repetitions, primaryAngle: r.primaryAngle };
         }
         case "Crunches": {
-          const r = updateCrunch(lm, crunchStateRef.current, crunchRepsRef.current);
-          crunchStateRef.current = r.state;
-          crunchRepsRef.current = r.repetitions;
-          return { state: r.state, repetitions: r.repetitions, primaryAngle: r.primaryAngle };
+          const counter = crunchCounterRef.current;
+          const hip = hipAngleOf(lm);
+          if (hip === null) return { state: counter.state, repetitions: counter.reps };
+          counter.update(hip);
+          return { state: counter.state, repetitions: counter.reps, primaryAngle: hip };
         }
         default:
           return { state: "waiting", repetitions: 0 };
@@ -269,6 +271,8 @@ export function useExerciseCounter(exerciseMode: ExerciseMode) {
       setLowAngle(lowRef.current);
     }
 
+    if (currentMode === "Crunches") setRestAngle(crunchCounterRef.current.rest);
+
     // Debug: flat / world angles using the active exercise's angle function.
     const angleFn = debugAngleFn(currentMode);
     setFlatAngle(angleFn(flat));
@@ -283,8 +287,7 @@ export function useExerciseCounter(exerciseMode: ExerciseMode) {
     squatRepsRef.current = 0;
     lungeStateRef.current = "standing";
     lungeRepsRef.current = 0;
-    crunchStateRef.current = "down";
-    crunchRepsRef.current = 0;
+    crunchCounterRef.current.reset();
 
     activeRef.current = exerciseMode;
     lockedRef.current = exerciseMode !== "auto";
@@ -295,6 +298,7 @@ export function useExerciseCounter(exerciseMode: ExerciseMode) {
     setAngleLabel(angleLabelFor(exerciseMode));
     setDetectedExercise(exerciseMode);
     setLowAngle(null);
+    setRestAngle(null);
     lowRef.current = null;
   }, [exerciseMode]);
 
@@ -311,6 +315,7 @@ export function useExerciseCounter(exerciseMode: ExerciseMode) {
     flatAngle,
     worldAngle,
     lowAngle,
+    restAngle,
     eventInfo,
   };
 }

@@ -56,12 +56,14 @@ export default function TrackerScreen({
   const mode: ExerciseMode = autoDetect ? "auto" : (exerciseName as ExerciseMode);
   const {
     reps, state, primaryAngle, angleLabel, status, landmarks, onLandmark, reset,
-    detectedExercise, flatAngle, worldAngle, lowAngle, eventInfo
+    detectedExercise, flatAngle, worldAngle, lowAngle, restAngle, eventInfo
   } = useExerciseCounter(mode);
 
   const displayName = autoDetect
     ? (detectedExercise === "auto" ? "Detecting exercise..." : detectedExercise)
     : exerciseName;
+
+  const isCrunch = (autoDetect ? detectedExercise : exerciseName) === "Crunches";
 
   const leave = onEndWorkout ?? onBack;
 
@@ -210,7 +212,7 @@ export default function TrackerScreen({
       {SHOW_DEBUG && (
         <View pointerEvents="none" style={styles.debugPanel}>
           <Text style={styles.debugText}>
-            3D {fmt(worldAngle)}   flat {fmt(flatAngle)}   lowest {fmt(lowAngle)}
+            3D {fmt(worldAngle)}   flat {fmt(flatAngle)}   {isCrunch ? `rest ${fmt(restAngle)}` : `lowest ${fmt(lowAngle)}`}
           </Text>
           <Text style={styles.debugText}>{eventInfo}</Text>
         </View>
