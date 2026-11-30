@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { useVideoPlayer, VideoView } from "expo-video";
+import { supabase } from "../services/supabase";
 
 type Mode = "login" | "signup";
 
@@ -21,6 +22,7 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: () => void }) 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [loading, setLoading] = useState(false);
 
   const player = useVideoPlayer(
     require("../../assets/workout_login_background.mp4"),
@@ -33,7 +35,8 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: () => void }) 
 
   const isSignup = mode === "signup";
 
-  const submit = () => {
+  const submit = async () => {
+    if (loading) return;
     if (!email.trim() || !password) {
       Alert.alert("Missing info", "Please enter your email and password.");
       return;
@@ -48,8 +51,43 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: () => void }) 
         return;
       }
     }
-    // TODO: connect to your auth backend
-    onSignedIn();
+
+    setLoading(true);
+    try {
+      if (isSignup) {
+        // The name is saved with the account (user_metadata.full_name).
+        const { data, error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: { data: { full_name: name.trim() } },
+        });
+        if (error) {
+          Alert.alert("Sign up failed", error.message);
+          return;
+        }
+        if (!data.session) {
+          // Supabase is set to "Confirm email": the user must click the link in their inbox first.
+          Alert.alert("Check your email", "We sent you a link to confirm your account. Then log in.");
+          setMode("login");
+          return;
+        }
+        onSignedIn();
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (error) {
+          Alert.alert("Login failed", error.message);
+          return;
+        }
+        onSignedIn();
+      }
+    } catch (e: any) {
+      Alert.alert("Network error", e?.message ?? "Could not reach the server.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const googleLogin = () => {
@@ -121,7 +159,7 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: () => void }) 
               />
             )}
 
-            <Pressable style={styles.primaryBtn} onPress={submit}>
+            <Pressable style={[styles.primaryBtn, loading && { opacity: 0.6 }]} onPress={submit} disabled={loading}>
               <Text style={styles.primaryText}>
                 {isSignup ? "Sign Up" : "Log In"}
               </Text>
