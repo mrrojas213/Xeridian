@@ -1,13 +1,14 @@
 import React, { useState } from "react";
 import { View, Text, ScrollView, StyleSheet, Pressable, Image, Modal, Dimensions, Switch, ImageBackground } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { LinearGradient } from "expo-linear-gradient";
 
-import WorkoutScreen from "./src/screens/WorkoutScreen";
+import WorkoutScreen from "./src/screens/TrackerScreen";
+import LoginScreen from "./src/screens/LoginScreen";
 
 const { width } = Dimensions.get("window");
 
@@ -38,8 +39,10 @@ function HomeScreen({ navigation }: any) {
               <View style={styles.logoPill}><Text style={styles.logoText}>XERIDIAN</Text></View>
               <Image source={require("./src/screens/images/Profile.jpg")} style={styles.heroAvatar} />
             </View>
-            <Text style={styles.heroTitle}>Your AI{"\n"}Fitness Coach.</Text>
-            <Text style={styles.heroSubTitle}>Camera tracking to perfect your form and maximize your results.</Text>
+            <View style={styles.heroTextBlock}>
+              <Text style={styles.heroTitle}>Your AI{"\n"}Fitness Coach.</Text>
+              <Text style={styles.heroSubTitle}>Camera tracking to perfect your form and maximize your results.</Text>
+            </View>
           </SafeAreaView>
         </ImageBackground>
 
@@ -304,7 +307,18 @@ function AnalyticsScreen() {
 }
 
 function CameraScreen({ navigation }: any) {
-  return <WorkoutScreen navigation={navigation} route={{ params: { exercise: { name: "Push-ups" } } }} />;
+  // Tab version: "End Workout" drops the user back on the dashboard tab.
+  return <WorkoutScreen onEndWorkout={() => navigation.navigate("HomeTab")} />;
+}
+
+function WorkoutStackScreen({ navigation, route }: any) {
+  // Pushed from the Home screen's exercise guide, so pop back to the dashboard.
+  return (
+    <WorkoutScreen
+      exerciseName={route?.params?.exercise?.name}
+      onEndWorkout={() => navigation.navigate("MainTabs", { screen: "HomeTab" })}
+    />
+  );
 }
 
 function AIScreen() {
@@ -357,11 +371,11 @@ const Tab = createBottomTabNavigator();
 function MainTabs() {
   return (
     <Tab.Navigator
-      screenOptions={({ route }) => ({
+      screenOptions={({ route }: any) => ({
         headerShown: false,
         tabBarStyle: { backgroundColor: "#09090B", borderTopColor: "#18181B", height: 90, paddingBottom: 25, paddingTop: 10 },
         tabBarActiveTintColor: "#F59E0B", tabBarInactiveTintColor: "#64748B", tabBarLabelStyle: { fontSize: 10, fontWeight: "600" },
-        tabBarIcon: ({ focused, color, size }) => {
+        tabBarIcon: ({ focused, color, size }: any) => {
           if (route.name === "HomeTab") return <Ionicons name="home" size={size} color={color} />;
           if (route.name === "AnalyticsTab") return <Ionicons name="analytics" size={size} color={color} />;
           if (route.name === "AITab") return <Ionicons name="sparkles" size={size} color={color} />;
@@ -379,13 +393,21 @@ function MainTabs() {
 }
 
 export default function App() {
+  const [signedIn, setSignedIn] = useState(false);
+
   return (
-    <NavigationContainer>
-      <Stack.Navigator screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="MainTabs" component={MainTabs} />
-        <Stack.Screen name="Workout" component={WorkoutScreen} options={{ animation: "slide_from_bottom" }} />
-      </Stack.Navigator>
-    </NavigationContainer>
+    <SafeAreaProvider>
+      {signedIn ? (
+        <NavigationContainer>
+          <Stack.Navigator screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="MainTabs" component={MainTabs} />
+            <Stack.Screen name="Workout" component={WorkoutStackScreen} options={{ animation: "slide_from_bottom" }} />
+          </Stack.Navigator>
+        </NavigationContainer>
+      ) : (
+        <LoginScreen onSignedIn={() => setSignedIn(true)} />
+      )}
+    </SafeAreaProvider>
   );
 }
 
@@ -401,9 +423,11 @@ const styles = StyleSheet.create({
   iconBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: "#18181B", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#27272A" },
   pageTitle: { fontSize: 36, fontWeight: "800", color: "#fff", lineHeight: 40, letterSpacing: -1 },
   
-  heroBanner: { width: "100%", height: 400, justifyContent: "flex-end" },
-  heroContent: { padding: 24, paddingBottom: 32 },
-  heroTopRow: { position: "absolute", top: 60, left: 24, right: 24, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  heroBanner: { width: "100%", minHeight: 420 },
+  // Fills the banner so the logo row sits at the top and the headline at the bottom.
+  heroContent: { flex: 1, padding: 24, paddingBottom: 32, justifyContent: "space-between" },
+  heroTopRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  heroTextBlock: { marginTop: 32 },
   logoPill: { backgroundColor: "rgba(255,255,255,0.2)", paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, borderWidth: 1, borderColor: "rgba(255,255,255,0.3)" },
   logoText: { color: "#fff", fontSize: 14, fontWeight: "800", letterSpacing: 2 },
   heroAvatar: { width: 44, height: 44, borderRadius: 22, borderWidth: 2, borderColor: "#fff" },
@@ -443,7 +467,7 @@ const styles = StyleSheet.create({
   todayPillText: { color: "#fff", fontSize: 13, fontWeight: "600" },
   heroRow: { flexDirection: "row", gap: 16, marginBottom: 16 },
   heroImageCard: { flex: 1.2, height: 220, borderRadius: 32, overflow: "hidden", justifyContent: "flex-end" },
-  heroImage: { ...StyleSheet.absoluteFillObject, opacity: 0.8 },
+  heroImage: { ...StyleSheet.absoluteFill, opacity: 0.8 },
   miniGraphContainer: { backgroundColor: "rgba(24, 24, 27, 0.85)", padding: 16, margin: 12, borderRadius: 20, borderWidth: 1, borderColor: "#27272A" },
   graphLine: { height: 2, backgroundColor: "#F59E0B", width: "100%", marginBottom: 12, transform: [{ rotate: "-5deg" }] },
   graphText: { color: "#fff", fontSize: 20, fontWeight: "800" },
@@ -469,6 +493,14 @@ const styles = StyleSheet.create({
   chartCol: { alignItems: "center", gap: 8 },
   chartBar: { width: 8, borderRadius: 4 },
   chartText: { color: "#64748B", fontSize: 12, fontWeight: "600" },
+
+  photoRow: { flexDirection: "row", gap: 12, marginBottom: 24 },
+  photoCard: { flex: 1, height: 120, borderRadius: 20, overflow: "hidden", position: "relative" },
+  photoImage: { width: "100%", height: "100%" },
+  photoBadge: { position: "absolute", bottom: 8, left: 8, backgroundColor: "rgba(0,0,0,0.6)", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
+  photoBadgeText: { color: "#fff", fontSize: 10, fontWeight: "700" },
+  addPhotoCard: { width: 80, height: 120, borderRadius: 20, backgroundColor: "#18181B", borderWidth: 1, borderColor: "#27272A", alignItems: "center", justifyContent: "center", gap: 6 },
+  addPhotoText: { color: "#64748B", fontSize: 11, fontWeight: "600" },
 
   diagnosticsHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 10, marginBottom: 16 },
   sectionTitle: { fontSize: 20, fontWeight: "800", color: "#fff" },

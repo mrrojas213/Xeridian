@@ -1,4 +1,5 @@
 import { StatusBar } from "expo-status-bar";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Dimensions,
@@ -10,6 +11,7 @@ import {
   Platform
 } from "react-native";
 import { usePushupCounter } from "../hooks/usePushupCounter";
+import { formatDuration, logWorkoutSession } from "../services/workoutLog";
 
 const { width, height } = Dimensions.get("window");
 
@@ -34,11 +36,76 @@ const isAndroid = Platform.OS === "android";
 const ComponentName = isAndroid ? "TsMediapipeViewManager" : "TsMediapipeView";
 const isLinked = RNMediapipe != null && UIManager.getViewManagerConfig(ComponentName) != null;
 
-export default function TrackerScreen({ onBack }: { onBack?: () => void }) {
+type TrackerScreenProps = {
+  /** Called after the session has been logged, to leave the tracker. */
+  onEndWorkout?: () => void;
+  /** Which exercise this session is for. Shown in the summary. */
+  exerciseName?: string;
+  /** Older prop name, still honoured so existing callers keep working. */
+  onBack?: () => void;
+};
+
+export default function TrackerScreen({
+  onEndWorkout,
+  exerciseName = "Push-ups",
+  onBack
+}: TrackerScreenProps) {
   const {
-    reps, state, elbowAngle, status, landmarks, onLandmark,
+    reps, state, elbowAngle, status, landmarks, onLandmark, reset,
     flatAngle, worldAngle, lowAngle, eventInfo
   } = usePushupCounter();
+
+  const leave = onEndWorkout ?? onBack;
+
+  // Session clock: starts when the screen mounts, ticks once a second for the HUD.
+  const startedAtRef = useRef<number>(Date.now());
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000));
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const finishSession = useCallback(async () => {
+    if (saving) return;
+    setSaving(true);
+
+    const endedAt = Date.now();
+    const durationSeconds = Math.max(0, Math.floor((endedAt - startedAtRef.current) / 1000));
+
+    try {
+      await logWorkoutSession({
+        exercise: exerciseName,
+        repetitions: reps,
+        durationSeconds,
+        startedAt: new Date(startedAtRef.current).toISOString(),
+        endedAt: new Date(endedAt).toISOString()
+      });
+    } catch (error) {
+      console.warn("Failed to log workout session", error);
+    }
+
+    reset();
+    startedAtRef.current = Date.now();
+    setElapsedSeconds(0);
+    setSaving(false);
+    leave?.();
+  }, [exerciseName, leave, reps, reset, saving]);
+
+  const handleEndWorkout = () => {
+    const durationSeconds = Math.floor((Date.now() - startedAtRef.current) / 1000);
+    Alert.alert(
+      "End workout?",
+      `${exerciseName}\n${reps} rep${reps === 1 ? "" : "s"} in ${formatDuration(durationSeconds)}`,
+      [
+        { text: "Keep going", style: "cancel" },
+        { text: "End & save", style: "destructive", onPress: finishSession }
+      ]
+    );
+  };
 
   const handleSwitchCamera = () => {
     try {
@@ -65,8 +132,8 @@ export default function TrackerScreen({ onBack }: { onBack?: () => void }) {
           • npx expo run:android{"\n"}
           • npx expo run:ios
         </Text>
-        {onBack && (
-          <TouchableOpacity style={styles.fallbackBtn} onPress={onBack}>
+        {leave && (
+          <TouchableOpacity style={styles.fallbackBtn} onPress={leave}>
             <Text style={styles.fallbackBtnText}>Go Back</Text>
           </TouchableOpacity>
         )}
@@ -95,7 +162,7 @@ export default function TrackerScreen({ onBack }: { onBack?: () => void }) {
       />
 
       <View pointerEvents="none" style={styles.topPanel}>
-        <Text style={styles.title}>Motion Fitness Tracker</Text>
+        <Text style={styles.title}>{exerciseName}</Text>
         <Text style={styles.status}>
           {status === "tracking"
             ? `Tracking ${landmarks.length} body points`
@@ -104,7 +171,7 @@ export default function TrackerScreen({ onBack }: { onBack?: () => void }) {
 
         <View style={styles.statsRow}>
           <View>
-            <Text style={styles.statLabel}>PUSH-UPS</Text>
+            <Text style={styles.statLabel}>REPS</Text>
             <Text style={styles.statValue}>{reps}</Text>
           </View>
 
@@ -115,6 +182,11 @@ export default function TrackerScreen({ onBack }: { onBack?: () => void }) {
                 ? "--"
                 : `${Math.round(elbowAngle)}°`}
             </Text>
+          </View>
+
+          <View>
+            <Text style={styles.statLabel}>TIME</Text>
+            <Text style={styles.statValue}>{formatDuration(elapsedSeconds)}</Text>
           </View>
         </View>
       </View>
@@ -137,20 +209,22 @@ export default function TrackerScreen({ onBack }: { onBack?: () => void }) {
       <View style={styles.bottomPanel}>
         <TouchableOpacity
           activeOpacity={0.8}
+          onPress={handleEndWorkout}
+          disabled={saving}
+          style={[styles.endButton, saving && styles.endButtonDisabled]}
+        >
+          <Text style={styles.endText}>
+            {saving ? "Saving..." : "End Workout"}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.8}
           onPress={handleSwitchCamera}
-          style={styles.flipButton}
+          style={[styles.flipButton, { marginTop: 10 }]}
         >
           <Text style={styles.flipText}>Flip Camera</Text>
         </TouchableOpacity>
-        {onBack && (
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={onBack}
-            style={[styles.flipButton, { marginTop: 10, backgroundColor: "#333" }]}
-          >
-            <Text style={[styles.flipText, { color: "#fff" }]}>Log Out / Back</Text>
-          </TouchableOpacity>
-        )}
       </View>
 
       <StatusBar style="light" />
@@ -281,5 +355,21 @@ const styles = StyleSheet.create({
     color: "#000",
     fontSize: 16,
     fontWeight: "700"
+  },
+  endButton: {
+    alignSelf: "stretch",
+    paddingVertical: 18,
+    borderRadius: 28,
+    backgroundColor: "#EF4444",
+    alignItems: "center"
+  },
+  endButtonDisabled: {
+    opacity: 0.6
+  },
+  endText: {
+    color: "#fff",
+    fontSize: 17,
+    fontWeight: "800",
+    letterSpacing: 0.5
   }
 });

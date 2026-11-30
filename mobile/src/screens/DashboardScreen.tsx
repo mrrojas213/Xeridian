@@ -193,7 +193,7 @@ const styles = StyleSheet.create({
   
   // Left Image Card
   heroImageCard: { flex: 1.2, height: 220, borderRadius: 32, overflow: "hidden", justifyContent: "flex-end" },
-  heroImage: { ...StyleSheet.absoluteFillObject, opacity: 0.8 },
+  heroImage: { ...StyleSheet.absoluteFill, opacity: 0.8 },
   miniGraphContainer: { backgroundColor: "rgba(24, 24, 27, 0.85)", padding: 16, margin: 12, borderRadius: 20, borderWidth: 1, borderColor: "#27272A" },
   graphLine: { height: 2, backgroundColor: ACCENT, width: "100%", marginBottom: 12, transform: [{ rotate: "-5deg" }] },
   graphText: { color: "#fff", fontSize: 20, fontWeight: "800" },
