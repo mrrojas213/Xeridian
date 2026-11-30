@@ -307,8 +307,8 @@ function AnalyticsScreen() {
 }
 
 function CameraScreen({ navigation }: any) {
-  // Tab version: "End Workout" drops the user back on the dashboard tab.
-  return <WorkoutScreen onEndWorkout={() => navigation.navigate("HomeTab")} />;
+  // Tab version: auto-detect exercise, "End Workout" drops the user back on the dashboard tab.
+  return <WorkoutScreen autoDetect={true} onEndWorkout={() => navigation.navigate("HomeTab")} />;
 }
 
 function WorkoutStackScreen({ navigation, route }: any) {

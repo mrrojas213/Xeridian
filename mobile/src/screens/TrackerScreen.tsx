@@ -10,7 +10,7 @@ import {
   UIManager,
   Platform
 } from "react-native";
-import { usePushupCounter } from "../hooks/usePushupCounter";
+import { useExerciseCounter, ExerciseMode } from "../hooks/useExerciseCounter";
 import { formatDuration, logWorkoutSession } from "../services/workoutLog";
 
 const { width, height } = Dimensions.get("window");
@@ -41,6 +41,8 @@ type TrackerScreenProps = {
   onEndWorkout?: () => void;
   /** Which exercise this session is for. Shown in the summary. */
   exerciseName?: string;
+  /** When true the tracker runs all detectors and locks to the first exercise that scores a rep. */
+  autoDetect?: boolean;
   /** Older prop name, still honoured so existing callers keep working. */
   onBack?: () => void;
 };
@@ -48,12 +50,18 @@ type TrackerScreenProps = {
 export default function TrackerScreen({
   onEndWorkout,
   exerciseName = "Push-ups",
+  autoDetect = false,
   onBack
 }: TrackerScreenProps) {
+  const mode: ExerciseMode = autoDetect ? "auto" : (exerciseName as ExerciseMode);
   const {
-    reps, state, elbowAngle, status, landmarks, onLandmark, reset,
-    flatAngle, worldAngle, lowAngle, eventInfo
-  } = usePushupCounter();
+    reps, state, primaryAngle, angleLabel, status, landmarks, onLandmark, reset,
+    detectedExercise, flatAngle, worldAngle, lowAngle, eventInfo
+  } = useExerciseCounter(mode);
+
+  const displayName = autoDetect
+    ? (detectedExercise === "auto" ? "Detecting exercise..." : detectedExercise)
+    : exerciseName;
 
   const leave = onEndWorkout ?? onBack;
 
@@ -77,8 +85,9 @@ export default function TrackerScreen({
     const durationSeconds = Math.max(0, Math.floor((endedAt - startedAtRef.current) / 1000));
 
     try {
+      const logName = autoDetect && detectedExercise !== "auto" ? detectedExercise : exerciseName;
       await logWorkoutSession({
-        exercise: exerciseName,
+        exercise: logName,
         repetitions: reps,
         durationSeconds,
         startedAt: new Date(startedAtRef.current).toISOString(),
@@ -93,13 +102,13 @@ export default function TrackerScreen({
     setElapsedSeconds(0);
     setSaving(false);
     leave?.();
-  }, [exerciseName, leave, reps, reset, saving]);
+  }, [exerciseName, leave, reps, reset, saving, autoDetect, detectedExercise]);
 
   const handleEndWorkout = () => {
     const durationSeconds = Math.floor((Date.now() - startedAtRef.current) / 1000);
     Alert.alert(
       "End workout?",
-      `${exerciseName}\n${reps} rep${reps === 1 ? "" : "s"} in ${formatDuration(durationSeconds)}`,
+      `${displayName}\n${reps} rep${reps === 1 ? "" : "s"} in ${formatDuration(durationSeconds)}`,
       [
         { text: "Keep going", style: "cancel" },
         { text: "End & save", style: "destructive", onPress: finishSession }
@@ -162,7 +171,14 @@ export default function TrackerScreen({
       />
 
       <View pointerEvents="none" style={styles.topPanel}>
-        <Text style={styles.title}>{exerciseName}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={styles.title}>{displayName}</Text>
+          {autoDetect && (
+            <View style={styles.autoDetectBadge}>
+              <Text style={styles.autoDetectText}>AUTO-DETECT</Text>
+            </View>
+          )}
+        </View>
         <Text style={styles.status}>
           {status === "tracking"
             ? `Tracking ${landmarks.length} body points`
@@ -176,11 +192,11 @@ export default function TrackerScreen({
           </View>
 
           <View>
-            <Text style={styles.statLabel}>ELBOW ANGLE</Text>
+            <Text style={styles.statLabel}>{angleLabel}</Text>
             <Text style={styles.statValue}>
-              {elbowAngle === null
+              {primaryAngle === null
                 ? "--"
-                : `${Math.round(elbowAngle)}°`}
+                : `${Math.round(primaryAngle)}°`}
             </Text>
           </View>
 
@@ -371,5 +387,17 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: "800",
     letterSpacing: 0.5
+  },
+  autoDetectBadge: {
+    backgroundColor: "#F59E0B",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  autoDetectText: {
+    color: "#09090B",
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.5,
   }
 });
