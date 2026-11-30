@@ -1,4 +1,5 @@
 import { StatusBar } from "expo-status-bar";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Dimensions,
@@ -9,14 +10,18 @@ import {
   UIManager,
   Platform
 } from "react-native";
-import { useState } from "react";
-import { useExerciseTracker } from "../hooks/useExerciseTracker";
-import { DetectedExercise } from "../exercises/classifier";
+import { usePushupCounter } from "../hooks/usePushupCounter";
+import { formatDuration, logWorkoutSession } from "../services/workoutLog";
 
 const { width, height } = Dimensions.get("window");
 
+// Shows both elbow angles under the stats. Handy for testing: a screenshot at the bottom of
+// a pushup shows what the app sees. Set to false to hide it.
+const SHOW_DEBUG = true;
 const fmt = (a: number | null) => (a === null ? "--" : `${Math.round(a)}°`);
 
+// Load the camera library only if its native code exists. In Expo Go it does not, and
+// importing it normally would crash the whole app (including the login screen).
 let RNMediapipe: any = null;
 let switchCamera: (() => void) | null = null;
 try {
@@ -24,26 +29,83 @@ try {
   RNMediapipe = mediapipe.RNMediapipe;
   switchCamera = mediapipe.switchCamera;
 } catch {
-  // Native module missing (Expo Go)
+  // Native module missing (Expo Go): the screen shows a short explanation instead.
 }
 
 const isAndroid = Platform.OS === "android";
 const ComponentName = isAndroid ? "TsMediapipeViewManager" : "TsMediapipeView";
 const isLinked = RNMediapipe != null && UIManager.getViewManagerConfig(ComponentName) != null;
 
-export default function TrackerScreen({ onBack }: { onBack?: () => void }) {
-  const [selectedMode, setSelectedMode] = useState<DetectedExercise | "auto">("auto");
+type TrackerScreenProps = {
+  /** Called after the session has been logged, to leave the tracker. */
+  onEndWorkout?: () => void;
+  /** Which exercise this session is for. Shown in the summary. */
+  exerciseName?: string;
+  /** Older prop name, still honoured so existing callers keep working. */
+  onBack?: () => void;
+};
 
+export default function TrackerScreen({
+  onEndWorkout,
+  exerciseName = "Push-ups",
+  onBack
+}: TrackerScreenProps) {
   const {
-    exercise,
-    reps,
-    state,
-    elbowAngle,
-    status,
-    landmarks,
-    onLandmark,
-    repsMap
-  } = useExerciseTracker(selectedMode);
+    reps, state, elbowAngle, status, landmarks, onLandmark, reset,
+    flatAngle, worldAngle, lowAngle, eventInfo
+  } = usePushupCounter();
+
+  const leave = onEndWorkout ?? onBack;
+
+  // Session clock: starts when the screen mounts, ticks once a second for the HUD.
+  const startedAtRef = useRef<number>(Date.now());
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000));
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const finishSession = useCallback(async () => {
+    if (saving) return;
+    setSaving(true);
+
+    const endedAt = Date.now();
+    const durationSeconds = Math.max(0, Math.floor((endedAt - startedAtRef.current) / 1000));
+
+    try {
+      await logWorkoutSession({
+        exercise: exerciseName,
+        repetitions: reps,
+        durationSeconds,
+        startedAt: new Date(startedAtRef.current).toISOString(),
+        endedAt: new Date(endedAt).toISOString()
+      });
+    } catch (error) {
+      console.warn("Failed to log workout session", error);
+    }
+
+    reset();
+    startedAtRef.current = Date.now();
+    setElapsedSeconds(0);
+    setSaving(false);
+    leave?.();
+  }, [exerciseName, leave, reps, reset, saving]);
+
+  const handleEndWorkout = () => {
+    const durationSeconds = Math.floor((Date.now() - startedAtRef.current) / 1000);
+    Alert.alert(
+      "End workout?",
+      `${exerciseName}\n${reps} rep${reps === 1 ? "" : "s"} in ${formatDuration(durationSeconds)}`,
+      [
+        { text: "Keep going", style: "cancel" },
+        { text: "End & save", style: "destructive", onPress: finishSession }
+      ]
+    );
+  };
 
   const handleSwitchCamera = () => {
     try {
@@ -70,8 +132,8 @@ export default function TrackerScreen({ onBack }: { onBack?: () => void }) {
           • npx expo run:android{"\n"}
           • npx expo run:ios
         </Text>
-        {onBack && (
-          <TouchableOpacity style={styles.fallbackBtn} onPress={onBack}>
+        {leave && (
+          <TouchableOpacity style={styles.fallbackBtn} onPress={leave}>
             <Text style={styles.fallbackBtnText}>Go Back</Text>
           </TouchableOpacity>
         )}
@@ -99,55 +161,44 @@ export default function TrackerScreen({ onBack }: { onBack?: () => void }) {
         frameLimit={25}
       />
 
-      {/* Exercise Mode Selector */}
-      <View style={styles.modeRow}>
-        {(["auto", "pushup", "squat", "lunge"] as const).map(mode => (
-          <TouchableOpacity
-            key={mode}
-            style={[styles.modeBtn, selectedMode === mode && styles.modeBtnActive]}
-            onPress={() => setSelectedMode(mode)}
-          >
-            <Text style={[styles.modeText, selectedMode === mode && styles.modeTextActive]}>
-              {mode.toUpperCase()}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
       <View pointerEvents="none" style={styles.topPanel}>
-        <Text style={styles.title}>Motion Fitness Tracker</Text>
+        <Text style={styles.title}>{exerciseName}</Text>
         <Text style={styles.status}>
           {status === "tracking"
-            ? `Tracking ${landmarks.length} body points | Mode: ${selectedMode.toUpperCase()}`
+            ? `Tracking ${landmarks.length} body points`
             : "Looking for a person..."}
         </Text>
 
         <View style={styles.statsRow}>
           <View>
-            <Text style={[styles.statLabel, exercise === "pushup" && styles.activeLabel]}>PUSH-UPS</Text>
-            <Text style={styles.statValue}>{repsMap.pushup}</Text>
+            <Text style={styles.statLabel}>REPS</Text>
+            <Text style={styles.statValue}>{reps}</Text>
           </View>
 
           <View>
-            <Text style={[styles.statLabel, exercise === "squat" && styles.activeLabel]}>SQUATS</Text>
-            <Text style={styles.statValue}>{repsMap.squat}</Text>
+            <Text style={styles.statLabel}>ELBOW ANGLE</Text>
+            <Text style={styles.statValue}>
+              {elbowAngle === null
+                ? "--"
+                : `${Math.round(elbowAngle)}°`}
+            </Text>
           </View>
 
           <View>
-            <Text style={[styles.statLabel, exercise === "lunge" && styles.activeLabel]}>LUNGES</Text>
-            <Text style={styles.statValue}>{repsMap.lunge}</Text>
+            <Text style={styles.statLabel}>TIME</Text>
+            <Text style={styles.statValue}>{formatDuration(elapsedSeconds)}</Text>
           </View>
         </View>
       </View>
 
-      <View pointerEvents="none" style={styles.debugPanel}>
-        <Text style={styles.debugText}>
-          TRACKING: {exercise.toUpperCase()}
-        </Text>
-        <Text style={styles.debugText}>
-          Angle: {fmt(elbowAngle)}
-        </Text>
-      </View>
+      {SHOW_DEBUG && (
+        <View pointerEvents="none" style={styles.debugPanel}>
+          <Text style={styles.debugText}>
+            3D {fmt(worldAngle)}   flat {fmt(flatAngle)}   lowest {fmt(lowAngle)}
+          </Text>
+          <Text style={styles.debugText}>{eventInfo}</Text>
+        </View>
+      )}
 
       <View pointerEvents="none" style={styles.stateBadge}>
         <Text style={styles.stateText}>
@@ -158,20 +209,22 @@ export default function TrackerScreen({ onBack }: { onBack?: () => void }) {
       <View style={styles.bottomPanel}>
         <TouchableOpacity
           activeOpacity={0.8}
+          onPress={handleEndWorkout}
+          disabled={saving}
+          style={[styles.endButton, saving && styles.endButtonDisabled]}
+        >
+          <Text style={styles.endText}>
+            {saving ? "Saving..." : "End Workout"}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.8}
           onPress={handleSwitchCamera}
-          style={styles.flipButton}
+          style={[styles.flipButton, { marginTop: 10 }]}
         >
           <Text style={styles.flipText}>Flip Camera</Text>
         </TouchableOpacity>
-        {onBack && (
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={onBack}
-            style={[styles.flipButton, { marginTop: 10, backgroundColor: "#333" }]}
-          >
-            <Text style={[styles.flipText, { color: "#fff" }]}>Log Out / Back</Text>
-          </TouchableOpacity>
-        )}
       </View>
 
       <StatusBar style="light" />
@@ -220,37 +273,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "700",
   },
-  modeRow: {
-    position: "absolute",
-    top: 45,
-    left: 20,
-    right: 20,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    zIndex: 10,
-    gap: 8
-  },
-  modeBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: "rgba(255,255,255,0.2)",
-    alignItems: "center"
-  },
-  modeBtnActive: {
-    backgroundColor: "#a6ffff"
-  },
-  modeText: {
-    color: "#fff",
-    fontSize: 11,
-    fontWeight: "700"
-  },
-  modeTextActive: {
-    color: "#000"
-  },
   topPanel: {
     position: "absolute",
-    top: 95,
+    top: 48,
     left: 20,
     right: 20,
     padding: 16,
@@ -269,7 +294,7 @@ const styles = StyleSheet.create({
   },
   statsRow: {
     flexDirection: "row",
-    gap: 24,
+    gap: 36,
     marginTop: 14
   },
   statLabel: {
@@ -277,25 +302,20 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700"
   },
-  activeLabel: {
-    color: "#8effff",
-    fontWeight: "800"
-  },
   statValue: {
     color: "#fff",
-    fontSize: 22,
+    fontSize: 24,
     fontWeight: "700",
     marginTop: 2
   },
   debugPanel: {
     position: "absolute",
-    top: 260,
+    top: 200,
     alignSelf: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
     borderRadius: 12,
-    backgroundColor: "rgba(0, 0, 0, 0.68)",
-    alignItems: "center"
+    backgroundColor: "rgba(0, 0, 0, 0.68)"
   },
   debugText: {
     color: "#8effff",
@@ -304,7 +324,7 @@ const styles = StyleSheet.create({
   },
   stateBadge: {
     position: "absolute",
-    top: 310,
+    top: 235,
     alignSelf: "center",
     paddingHorizontal: 18,
     paddingVertical: 8,
@@ -335,5 +355,21 @@ const styles = StyleSheet.create({
     color: "#000",
     fontSize: 16,
     fontWeight: "700"
+  },
+  endButton: {
+    alignSelf: "stretch",
+    paddingVertical: 18,
+    borderRadius: 28,
+    backgroundColor: "#EF4444",
+    alignItems: "center"
+  },
+  endButtonDisabled: {
+    opacity: 0.6
+  },
+  endText: {
+    color: "#fff",
+    fontSize: 17,
+    fontWeight: "800",
+    letterSpacing: 0.5
   }
 });
